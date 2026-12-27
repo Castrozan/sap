@@ -6,7 +6,7 @@ test "command help and usage errors work outside a repository" {
         defer tmp.close()?
         let r = environment(tmp.path(), false)?
         let help = r.git(["sap", "-h"])?
-        assert help.contains("../<repo>-feature-auth")
+        assert help.contains(".worktrees/feature-auth")
         assert help.contains("APFS")
         for action in ["new", "add", "warm", "cool"] {
             for flag in ["-h", "--help"] {
@@ -53,7 +53,7 @@ test "colliding shortcuts leave the second branch available" {
         defer tmp.close()?
         let r = seed(tmp.path())?
         let _ = r.native(["-b", "feature/auth"])?
-        let file = "${r.dir}-feature-auth/file"
+        let file = "${r.dir}/.worktrees/feature-auth/file"
         put(file, "unfinished\n")?
         for value in ["0", "1"] {
             let other = r.clone()
@@ -72,7 +72,7 @@ test "only explicit destinations can reuse an empty folder" {
         let tmp = std.r#test.TempDir.with_prefix("sap-empty-")?
         defer tmp.close()?
         let r = seed(tmp.path())?
-        let dst = "${r.dir}-demo"
+        let dst = "${r.dir}/.worktrees/demo"
         std.sys.Fs.make_dir_all(dst)?
         let _ = r.reject(["sap", "new", "-b", "demo"])?
         assert std.sys.Fs.list(dst)?.is_empty()
@@ -123,7 +123,7 @@ test "shortcut from a subdirectory shares data and protects edits on removal" {
         defer tmp.close()?
         let r = seed(tmp.path())?
         let _ = r.at("${r.dir}/dir").native(["-b", "feature/auth"])?
-        let target = "${r.dir}-feature-auth"
+        let target = "${r.dir}/.worktrees/feature-auth"
         compare(r, target)?
         assert r.at(target).git(["branch", "--show-current"])? == "feature/auth\n"
         assert r.git(["sap", "list", "--porcelain", "-z"])? == r.git(["worktree", "list", "--porcelain", "-z"])?

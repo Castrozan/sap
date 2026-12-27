@@ -22,7 +22,7 @@ test "recognize checkout forms and preserve explicit revisions" {
     assert request(["-b", "bad"]).is_none()
     assert request(["-B", "danger", "../wt"]).is_none()
     assert request(["--", "-odd"]).is_none()
-    assert sibling("/tmp/my repo", "feature/auth") == "/tmp/my repo-feature-auth"
+    assert sibling("/tmp/my repo", "feature/auth") == "/tmp/my repo/.worktrees/feature-auth"
 }
 
 test "strip repeated include options, preserving Git operands" {

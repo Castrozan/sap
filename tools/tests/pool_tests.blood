@@ -22,7 +22,7 @@ test "prewarming is opt-in, private and single use" {
         assert std.sys.Fs.stat(pool)?.mode & 0o777 == 0o700
         assert matching(pool, "slot-")?.len() == 1
         assert r.git(["sap", "list", "--porcelain"])?.split("worktree ").len() == 3
-        let original = "${r.dir}-first"
+        let original = "${r.dir}/.worktrees/first"
         put("$original/file", "unfinished\n")?
         put("${r.dir}/file", "two\n")?
         let _ = r.git(["add", "file"])?

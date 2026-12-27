@@ -1,0 +1,61 @@
+namespace sap
+
+priv fn subdirs(path: str) -> Vec<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: Vec<str> = []
+    for entry in std.sys.Fs.list(path)? {
+        let child = "$path/${entry.name}"
+        if std.sys.Fs.lstat(child)?.kind is .Dir { dirs.push(child) }
+    }
+    dirs
+}
+
+priv fn mentions(path: str, text: str) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.bytes.Bytes.from_vec(std.sys.Fs.read(path)?).into_str_lossy().contains(text)
+}
+
+priv fn unit_hash(path: str) -> str {
+    let parts = path.split_views("-")
+    let last = parts[parts.len() - 1].to_owned()
+    last.strip_suffix(".d") ?? last
+}
+
+priv fn forget_profile(donor: str, profile: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stale: Set<str> = Set.new()
+    let units = subdirs("$profile/.fingerprint")?
+    for unit in units {
+        for entry in std.sys.Fs.list(unit)? {
+            if !entry.name.starts_with("dep-") { continue }
+            if mentions("$unit/${entry.name}", "$donor/")? { let _ = stale.insert(unit_hash(unit)) }
+        }
+    }
+    if std.sys.Fs.exists("$profile/deps")? {
+        for entry in std.sys.Fs.list("$profile/deps")? {
+            if !entry.name.ends_with(".d") { continue }
+            if mentions("$profile/deps/${entry.name}", "# env-dep:CARGO_MANIFEST_DIR=$donor/")? {
+                let _ = stale.insert(unit_hash(entry.name))
+            }
+        }
+    }
+    for unit in units {
+        if stale.contains(unit_hash(unit)) { std.sys.Fs.remove_tree(unit)? }
+    }
+}
+
+// Cargo records absolute paths for files outside a crate and for
+// CARGO_MANIFEST_DIR. In a copy they still name the donor, so Cargo would
+// miss edits here. Without its fingerprint, a crate is rebuilt.
+priv fn forget_donor_paths(donor: str, target: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_cargo_target(target)? { return }
+    for outer in subdirs(target)? {
+        if std.sys.Fs.exists("$outer/.fingerprint")? { forget_profile(donor, outer)? }
+        else {
+            for inner in subdirs(outer)? {
+                if std.sys.Fs.exists("$inner/.fingerprint")? { forget_profile(donor, inner)? }
+            }
+        }
+    }
+}

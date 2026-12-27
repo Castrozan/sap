@@ -1,0 +1,114 @@
+namespace sap
+
+priv const MAIN_GIT_DIR: str = "/.git"
+
+priv struct Donor { root: str, dirs: Vec<str> }
+
+priv fn is_cargo_target(path: str) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists("$path/.rustc_info.json")?
+}
+
+priv fn is_build_dir(root: str, dir: str) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = std.path.file_name_view(dir) ?? dir
+    name == "node_modules" || (name == "target" && is_cargo_target("$root/$dir")?)
+}
+
+priv fn build_dirs(root: str) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let listed = capture(git([
+        "-C", root.clone(), "ls-files", "-z", "--others", "--ignored",
+        "--exclude-standard", "--directory",
+    ]))?
+    let dirs: Vec<str> = []
+    for path in listed.split_views("\0") {
+        if !path.ends_with("/") { continue }
+        let dir = path.strip_suffix("/") ?? path
+        if is_build_dir(root, dir)? { dirs.push(dir.clone()) }
+    }
+    dirs
+}
+
+priv fn last_built(dir: str, depth: u64) -> i64
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let newest = std.sys.Fs.lstat(dir)?.modified.ns
+    if depth == 0 { return newest }
+    for entry in std.sys.Fs.list_lossless(dir)?.entries {
+        let child = "$dir/${entry.name}"
+        if !(std.sys.Fs.lstat(child)?.kind is .Dir) { continue }
+        let built = last_built(child, depth - 1)?
+        if built > newest { newest = built }
+    }
+    newest
+}
+
+// Build tools compare source times with build times. Sources and build output
+// must therefore come from the same worktree, or stale output can look fresh.
+priv fn warmest() -> Option<Donor>
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let listed = capture(git(["worktree", "list", "--porcelain", "-z"]))?
+    let best: Option<Donor> = .None
+    let newest: i64 = 0
+    for field in listed.split_views("\0") {
+        if !field.starts_with("worktree ") { continue }
+        let root = field.strip_prefix("worktree ") ?? field.clone()
+        if !std.sys.Fs.exists("$root/.git")? { continue }
+        let dirs = build_dirs(root)?
+        let built: i64 = 0
+        for dir in dirs {
+            let time = last_built("$root/$dir", 2)?
+            if time > built { built = time }
+        }
+        if built > newest {
+            newest = built
+            best = .Some(Donor { root, dirs })
+        }
+    }
+    best
+}
+
+priv fn usable_donor() -> Option<Donor>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try { warmest()? } catch {
+        Problem { why } => { trace("no warm source ($why)"); .None },
+        std.sys.IoError { path, kind } => {
+            trace("no warm source ($path: ${kind.message()})")
+            .None
+        },
+    }
+}
+
+// A warm start is optional. Leave out a build folder that cannot be copied.
+priv fn include_warm(repo: Repo, stage: Stage, dirs: Vec<str>, dest: str, watcher: std.sys.SignalWatcher)
+    needs { Checkout } fails { std.sys.IoError, Cancelled } {
+    for dir in dirs {
+        let copied = try {
+            include_dirs(repo, stage, [dir.clone()], dest, watcher)?
+            forget_donor_paths(repo.root, "${stage.tree}/$dir")?
+            true
+        } catch {
+            Problem { why } => { std.sys.Stdio.eprintln("sap: $dir starts cold: $why"); false },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("sap: $dir starts cold: $path: ${kind.message()}")
+                false
+            },
+            Cancelled { code } => fail Cancelled { code },
+        }
+        let partial = "${stage.tree}/$dir"
+        if copied { std.sys.Stdio.eprintln("sap: $dir starts warm from ${repo.root}") }
+        else if std.sys.Fs.exists(partial)? { std.sys.Fs.remove_tree(partial)? }
+    }
+}
+
+priv fn main_checkout() -> str
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let info = capture(git([
+        "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel",
+    ]))?
+    let fields = info.split_views("\n")
+    if fields[0].ends_with(MAIN_GIT_DIR) {
+        return fields[0].strip_suffix(MAIN_GIT_DIR) ?? fields[0].to_owned()
+    }
+    fields[1].to_owned()
+}

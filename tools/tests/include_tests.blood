@@ -6,7 +6,7 @@ test "include clones just the requested ignored directories from the worktree ro
         defer tmp.close()?
         let r = seed(tmp.path())?
         let src = "${r.dir}/cache"
-        let dest = "${r.dir}-feature-ui"
+        let dest = "${r.dir}/.worktrees/feature-ui"
         std.sys.Fs.make_dir_all("$src/.bin")?
         std.sys.Fs.make_dir_all("$src/pkg")?
         std.sys.Fs.make_dir_all("${r.dir}/dir/cache/empty")?

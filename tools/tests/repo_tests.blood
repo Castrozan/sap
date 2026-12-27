@@ -40,7 +40,7 @@ priv fn seed(base: str, format: str = "sha1") -> Run
     put("$dir/file", "one\n")?
     script("$dir/dir/tool", "")?
     std.sys.Fs.symlink("file", "$dir/link")?
-    put("$dir/.gitignore", "cache/\n")?
+    put("$dir/.gitignore", "cache/\n.worktrees/\ntarget/\nnode_modules/\n")?
     r.commit()?
     r
 }

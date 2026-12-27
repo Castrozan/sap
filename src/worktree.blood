@@ -197,13 +197,15 @@ priv fn registered(repo: Repo, stage: Stage, dest: str, args: Vec<str>, counts: 
     0
 }
 
-priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.SignalWatcher)
+priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, warm: bool, watcher: std.sys.SignalWatcher)
     -> u8 needs { Checkout }
     fails { std.sys.IoError, Problem, Cancelled } {
     let timings = timer(enabled("SAP_PROFILE"))
     let (repo, warming) = preflight(req)?
+    let donor: Option<Donor> = if warm { usable_donor() } else { .None }
+    if donor is .Some(source) { repo.root = source.root.clone() }
     let dest = std.sys.Fs.resolve(req.path)?
-    let watched = matching_branch(repo, warming)
+    let watched: Option<str> = if donor.is_some() { .None } else { matching_branch(repo, warming) }
     let stage = scratch(repo)?
     mark(mut timings, "preflight")
     let counts = {
@@ -216,18 +218,23 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
                 counts
             },
             .None => {
-                let purpose: Preparation = if dirs.is_empty() { .Normal } else { .WithIncludes }
+                let purpose: Preparation = if dirs.is_empty() && donor.is_none() { .Normal } else { .WithIncludes }
                 prepare(repo, stage, watcher, mut timings, purpose)?
             },
         }
         if !dirs.is_empty() {
             check_signal(watcher)?
             include_dirs(repo, stage, dirs, dest, watcher)?
+            for dir in dirs { forget_donor_paths(repo.root, "${stage.tree}/$dir")? }
             mark(mut timings, "include")
+        }
+        if donor is .Some(source) {
+            include_warm(repo, stage, source.dirs, dest, watcher)?
+            mark(mut timings, "warm")
         }
         // A fetch or commit can move the start point during a long copy.
         // Pass the original argument to Git for branch and upstream handling.
-        if !dirs.is_empty() || req.start is .Revision(_) {
+        if !dirs.is_empty() || donor.is_some() || req.start is .Revision(_) {
             if inspect(".", req.start)?.commit != repo.commit {
                 let rev: view str = if req.start is .Revision(name) { name } else { "HEAD" }
                 fail Problem { why: "$rev moved during preparation" }
@@ -253,13 +260,13 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
     status
 }
 
-priv fn attempt(req: Request, args: Vec<str>, dirs: Vec<str>)
+priv fn attempt(req: Request, args: Vec<str>, dirs: Vec<str>, warm: bool)
     -> Option<u8> needs { Checkout }
     fails { std.sys.IoError, Problem } {
     let watcher = std.sys.Signals.open([.Int, .Hup, .Term])?
     defer watcher.close()?
     let outcome: Option<u8> = try {
-        .Some(create(req, args, dirs, watcher)?)
+        .Some(create(req, args, dirs, warm, watcher)?)
     } catch {
         Cancelled { code } => return .Some(code),
         Problem { why } => {

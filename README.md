@@ -15,7 +15,13 @@ Give a coding agent a clean checkout while you keep working:
 git sap new -b feature/auth
 ```
 
-In a repo called `orchard`, this creates `../orchard-feature-auth` on a new branch at `HEAD`. Your uncommitted changes stay in `orchard`.
+In a repo called `orchard`, this creates `.worktrees/feature-auth` inside it, on a new branch at `HEAD`. Your uncommitted changes stay in `orchard`.
+
+## What this fork changes
+
+- New worktrees go to `.worktrees/<branch>` inside the main checkout, not to a sibling folder.
+- `new` copies every ignored `node_modules` and Cargo `target` folder from the worktree that built most recently, so the first build starts warm. Tracked files come from the same worktree, because build tools compare the times of sources and outputs. `git sap new --cold` skips this. A folder that cannot be copied is left out with a message.
+- After copying a Cargo `target`, Sap removes the fingerprint of each crate that recorded an absolute path into the source worktree. Cargo would otherwise keep watching the source worktree's files and miss edits in the new one. This also applies to `--include target`.
 
 ## Why it uses less space
 
@@ -59,7 +65,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk \
 
 | Task | Command |
 | --- | --- |
-| Start a branch in a sibling folder | `git sap new -b feature/auth` |
+| Start a branch under `.worktrees/` | `git sap new -b feature/auth` |
 | Start a branch from `origin/main` | `git sap new -b feature/ui ../ui origin/main` |
 | [Clone an ignored directory](docs/development.md#including-ignored-directories) | `git sap new -b fix/ui --include node_modules` |
 | Choose a folder | `git sap new -b fix/login ../login` |

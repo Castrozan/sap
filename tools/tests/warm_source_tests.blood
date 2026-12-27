@@ -1,0 +1,59 @@
+namespace tools
+
+priv fn fake_target(root: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let debug = "$root/target/debug"
+    for unit in ["embeds-1111", "plain-2222", "manifest-3333"] {
+        std.sys.Fs.make_dir_all("$debug/.fingerprint/$unit")?
+    }
+    std.sys.Fs.make_dir_all("$debug/deps")?
+    put("$root/target/.rustc_info.json", "{}")?
+    put("$debug/.fingerprint/embeds-1111/dep-lib-embeds", "$root/file")?
+    put("$debug/.fingerprint/plain-2222/dep-lib-plain", "src/lib.rs")?
+    put("$debug/.fingerprint/manifest-3333/dep-lib-manifest", "src/lib.rs")?
+    put("$debug/deps/manifest-3333.d", "# env-dep:CARGO_MANIFEST_DIR=$root/crate")?
+    put("$debug/deps/libplain-2222.rlib", "built")?
+}
+
+test "new starts warm from the last built worktree and forgets its paths" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-warm-source-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let donor = r.git(["rev-parse", "--show-toplevel"])?.trim()
+        fake_target(donor)?
+        std.sys.Fs.make_dir_all("${r.dir}/node_modules/pkg")?
+        put("${r.dir}/node_modules/pkg/index.js", "module")?
+
+        let log = r.native(["-b", "warm"])?
+        assert log.contains("target starts warm")
+        assert log.contains("node_modules starts warm")
+        let copy = "${r.dir}/.worktrees/warm"
+        let units = "$copy/target/debug/.fingerprint"
+        assert std.sys.Fs.exists("$units/plain-2222")?
+        assert !std.sys.Fs.exists("$units/embeds-1111")?
+        assert !std.sys.Fs.exists("$units/manifest-3333")?
+        assert text("$copy/target/debug/deps/libplain-2222.rlib")? == "built"
+        assert text("$copy/node_modules/pkg/index.js")? == "module"
+        assert std.sys.Fs.exists("$donor/target/debug/.fingerprint/embeds-1111")?
+        assert r.at(copy).git(["status", "--porcelain"])?.is_empty()
+
+        let _ = r.native(["--cold", "-b", "cold"])?
+        assert !std.sys.Fs.exists("${r.dir}/.worktrees/cold/target")?
+        assert !std.sys.Fs.exists("${r.dir}/.worktrees/cold/node_modules")?
+    }
+}
+
+test "a build folder that cannot be copied starts cold" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-cold-source-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        std.sys.Fs.make_dir_all("${r.dir}/node_modules")?
+        std.sys.Fs.symlink("/etc/hosts", "${r.dir}/node_modules/outside")?
+        let log = r.native(["-b", "topic"])?
+        assert log.contains("node_modules starts cold")
+        assert text("${r.dir}/.worktrees/topic/file")? == "one\n"
+        assert !std.sys.Fs.exists("${r.dir}/.worktrees/topic/node_modules")?
+    }
+}
