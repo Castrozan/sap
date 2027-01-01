@@ -33,6 +33,13 @@ priv fn sap_trace(lines: Vec<str>) -> Trace fails { Fault } {
     result
 }
 
+priv fn record_phase(mut result: Trace, label: str, raw: str, line: str) fails { Fault } {
+    let value = raw.split("s")
+    let seconds = std.num.parse_f64(value[0]) catch { _ => fail Fault { why: "invalid Twig timings: $line" } }
+    let key = match label { "snapshot" => "snapshot", "total" => "prepare", _ => "verify" }
+    result.phases.insert(key.clone(), seconds * 1000.0)
+}
+
 priv fn twig_trace(lines: Vec<str>) -> Trace fails { Fault } {
     let result = Trace { backend: .{ name: "apfs" } }
     for line in lines {
@@ -51,10 +58,7 @@ priv fn twig_trace(lines: Vec<str>) -> Trace fails { Fault } {
                     result.backend.counts.insert("hash_workers", number(prev)?)
                 },
                 "snapshot" | "verification/repair" | "total" => if line.contains("raw verification/repair") && i + 1 < fields.len() {
-                    let value = fields[i+1].split("s")
-                    let seconds = std.num.parse_f64(value[0]) catch { _ => fail Fault { why: "invalid Twig timings: $line" } }
-                    let key = match fields[i] { "snapshot" => "snapshot", "total" => "prepare", _ => "verify" }
-                    result.phases.insert(key.clone(), seconds * 1000.0)
+                    record_phase(mut result, fields[i], fields[i+1], line)?
                 },
                 _ => {},
             }
